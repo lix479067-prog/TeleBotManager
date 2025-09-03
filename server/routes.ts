@@ -468,8 +468,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "Bot not found" });
       }
 
-      // Auto-generate webhook URL using our endpoint
-      const webhookUrl = `${req.protocol}://${req.get('host')}/api/telegram/webhook/${id}`;
+      // Auto-generate webhook URL using Replit domain
+      const replotDomain = process.env.REPLIT_DOMAINS?.split(',')[0] || req.get('host');
+      const webhookUrl = `https://${replotDomain}/api/telegram/webhook/${id}`;
       const secretToken = Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
 
       // Set webhook with Telegram
@@ -528,7 +529,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // If no URL provided, use our webhook endpoint
       if (!url) {
-        url = `${req.protocol}://${req.get('host')}/api/telegram/webhook/${id}`;
+        const replotDomain = process.env.REPLIT_DOMAINS?.split(',')[0] || req.get('host');
+        url = `https://${replotDomain}/api/telegram/webhook/${id}`;
       }
 
       // Set webhook with Telegram
