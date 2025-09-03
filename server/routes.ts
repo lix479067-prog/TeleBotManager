@@ -659,11 +659,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // For testing, we'll send to the bot's webhook test endpoint first
       // Then suggest user to send /start to the bot
+      const username = botInfo.result.username || "your_bot";
       
       res.json({ 
         success: true,
-        message: `🚀 键盘已就绪！请打开Telegram，找到你的机器人 @${botInfo.result.username}，然后发送 /start 命令来看到键盘。`,
-        botUsername: botInfo.result.username
+        message: `🚀 键盘已就绪！请打开Telegram，找到你的机器人 @${username}，然后发送 /start 命令来看到键盘。`,
+        botUsername: username
       });
     } catch (error) {
       res.status(500).json({ 
