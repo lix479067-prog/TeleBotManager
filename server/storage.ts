@@ -84,7 +84,9 @@ export class MemStorage implements IStorage {
       createdAt: new Date(),
       lastActivity: new Date(),
       messageCount: 0,
-      errorRate: "0%"
+      errorRate: "0%",
+      description: insertBot.description || null,
+      isActive: insertBot.isActive ?? true
     };
     this.bots.set(id, bot);
     return bot;
@@ -118,7 +120,9 @@ export class MemStorage implements IStorage {
     const keyboard: Keyboard = { 
       ...insertKeyboard, 
       id, 
-      createdAt: new Date()
+      createdAt: new Date(),
+      botId: insertKeyboard.botId || null,
+      buttons: insertKeyboard.buttons as Array<Array<{ text: string; callback_data?: string; url?: string }>>
     };
     this.keyboards.set(id, keyboard);
     return keyboard;
@@ -152,7 +156,10 @@ export class MemStorage implements IStorage {
     const message: Message = { 
       ...insertMessage, 
       id, 
-      createdAt: new Date()
+      createdAt: new Date(),
+      botId: insertMessage.botId || null,
+      parseMode: insertMessage.parseMode || null,
+      keyboardId: insertMessage.keyboardId || null
     };
     this.messages.set(id, message);
     return message;
@@ -186,7 +193,14 @@ export class MemStorage implements IStorage {
     const webhook: Webhook = { 
       ...insertWebhook, 
       id, 
-      createdAt: new Date()
+      createdAt: new Date(),
+      botId: insertWebhook.botId || null,
+      secretToken: insertWebhook.secretToken || null,
+      isActive: insertWebhook.isActive ?? true,
+      maxConnections: insertWebhook.maxConnections ?? 40,
+      timeout: insertWebhook.timeout ?? 30,
+      retryCount: insertWebhook.retryCount ?? 3,
+      events: (insertWebhook.events as string[]) || ['message', 'callback_query']
     };
     this.webhooks.set(id, webhook);
     return webhook;
@@ -219,7 +233,14 @@ export class MemStorage implements IStorage {
     const api: Api = { 
       ...insertApi, 
       id, 
-      createdAt: new Date()
+      createdAt: new Date(),
+      authType: insertApi.authType || null,
+      authValue: insertApi.authValue || null,
+      headers: insertApi.headers || null,
+      requestBody: insertApi.requestBody || null,
+      isActive: insertApi.isActive ?? true,
+      enableCaching: insertApi.enableCaching ?? false,
+      enableLogging: insertApi.enableLogging ?? true
     };
     this.apis.set(id, api);
     return api;
@@ -260,7 +281,9 @@ export class MemStorage implements IStorage {
     const log: Log = { 
       ...insertLog, 
       id, 
-      timestamp: new Date()
+      timestamp: new Date(),
+      botId: insertLog.botId || null,
+      details: insertLog.details || null
     };
     this.logs.set(id, log);
     return log;
@@ -280,4 +303,7 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+// Import database storage
+import { databaseStorage } from "./database";
+
+export const storage = databaseStorage;

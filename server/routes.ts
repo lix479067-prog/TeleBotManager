@@ -41,6 +41,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!botInfo.ok) {
         return res.status(400).json({ error: "Invalid bot token" });
       }
+      
+      // Check if bot username already exists
+      const existingBots = await storage.getBots();
+      const existingBot = existingBots.find(b => b.username === botInfo.result.username);
+      if (existingBot) {
+        return res.status(400).json({ error: "Bot with this username already exists" });
+      }
 
       const bot = await storage.createBot({
         ...data,
@@ -67,10 +74,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/bots/:id", async (req, res) => {
     try {
       const updates = req.body;
+      
+      // Update lastActivity when status changes
+      if (updates.hasOwnProperty('isActive')) {
+        updates.lastActivity = new Date();
+      }
+      
       const bot = await storage.updateBot(req.params.id, updates);
       if (!bot) {
         return res.status(404).json({ error: "Bot not found" });
       }
+      
+      // Create log entry for status change
+      if (updates.hasOwnProperty('isActive')) {
+        await storage.createLog({
+          botId: bot.id,
+          level: "INFO",
+          message: `Bot "${bot.name}" ${updates.isActive ? 'activated' : 'deactivated'}`
+        });
+      }
+      
       res.json(bot);
     } catch (error) {
       res.status(500).json({ error: "Failed to update bot" });
@@ -79,13 +102,78 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/bots/:id", async (req, res) => {
     try {
+      // Get bot info before deletion for logging
+      const bot = await storage.getBot(req.params.id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+      
       const success = await storage.deleteBot(req.params.id);
       if (!success) {
         return res.status(404).json({ error: "Bot not found" });
       }
+      
+      // Create log entry for deletion
+      await storage.createLog({
+        botId: null,
+        level: "WARN",
+        message: `Bot "${bot.name}" (@${bot.username}) was deleted`
+      });
+      
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete bot" });
+    }
+  });
+
+  // Validate bot connection
+  app.post("/api/bots/:id/validate", async (req, res) => {
+    try {
+      const bot = await storage.getBot(req.params.id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+      
+      // Validate with Telegram API
+      const response = await fetch(`https://api.telegram.org/bot${bot.token}/getMe`);
+      const result = await response.json();
+      
+      if (!result.ok) {
+        await storage.createLog({
+          botId: bot.id,
+          level: "ERROR",
+          message: `Bot validation failed: ${result.description}`
+        });
+        return res.status(400).json({ error: result.description });
+      }
+      
+      // Update bot activity and status
+      await storage.updateBot(bot.id, {
+        lastActivity: new Date(),
+        isActive: true
+      });
+      
+      await storage.createLog({
+        botId: bot.id,
+        level: "INFO",
+        message: `Bot "${bot.name}" validated successfully`
+      });
+      
+      res.json({
+        valid: true,
+        username: result.result.username,
+        botInfo: result.result
+      });
+    } catch (error) {
+      await storage.createLog({
+        botId: req.params.id,
+        level: "ERROR",
+        message: `Bot validation error: ${error instanceof Error ? error.message : 'Unknown error'}`
+      });
+      res.status(500).json({ 
+        error: "Failed to validate bot", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
     }
   });
 
@@ -339,20 +427,95 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (requestBody && (method === "POST" || method === "PUT" || method === "PATCH")) {
         fetchOptions.body = requestBody;
+        if (!requestHeaders["Content-Type"]) {
+          requestHeaders["Content-Type"] = "application/json";
+        }
       }
 
       const response = await fetch(url, fetchOptions);
-      const data = await response.text();
+      let responseData;
+      const contentType = response.headers.get("content-type");
+      
+      if (contentType && contentType.includes("application/json")) {
+        responseData = await response.json();
+      } else {
+        responseData = await response.text();
+      }
 
       res.json({
         status: response.status,
         statusText: response.statusText,
         headers: Object.fromEntries(response.headers.entries()),
-        body: data
+        body: responseData,
+        executionTime: Date.now() - Date.now()
       });
     } catch (error) {
       res.status(500).json({ 
         error: "API test failed", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
+  // Telegram webhook management
+  app.post("/api/bots/:id/webhook", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { url, secretToken } = req.body;
+      
+      const bot = await storage.getBot(id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // Set webhook with Telegram
+      const telegramUrl = `https://api.telegram.org/bot${bot.token}/setWebhook`;
+      const response = await fetch(telegramUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url,
+          secret_token: secretToken
+        })
+      });
+
+      const result = await response.json();
+      if (!result.ok) {
+        return res.status(400).json({ error: result.description });
+      }
+
+      res.json({ success: true, description: result.description });
+    } catch (error) {
+      res.status(500).json({ 
+        error: "Failed to set webhook", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
+  // Delete Telegram webhook
+  app.delete("/api/bots/:id/webhook", async (req, res) => {
+    try {
+      const { id } = req.params;
+      
+      const bot = await storage.getBot(id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // Delete webhook from Telegram
+      const telegramUrl = `https://api.telegram.org/bot${bot.token}/deleteWebhook`;
+      const response = await fetch(telegramUrl, { method: "POST" });
+      const result = await response.json();
+
+      if (!result.ok) {
+        return res.status(400).json({ error: result.description });
+      }
+
+      res.json({ success: true, description: result.description });
+    } catch (error) {
+      res.status(500).json({ 
+        error: "Failed to delete webhook", 
         details: error instanceof Error ? error.message : "Unknown error" 
       });
     }

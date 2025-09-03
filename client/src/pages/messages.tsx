@@ -254,6 +254,11 @@ export default function Messages() {
                           <SelectItem value="command">命令</SelectItem>
                           <SelectItem value="keyword">关键词</SelectItem>
                           <SelectItem value="regex">正则表达式</SelectItem>
+                          <SelectItem value="callback_query">内联按钮回调</SelectItem>
+                          <SelectItem value="photo">图片消息</SelectItem>
+                          <SelectItem value="document">文档消息</SelectItem>
+                          <SelectItem value="voice">语音消息</SelectItem>
+                          <SelectItem value="sticker">贴纸消息</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -304,6 +309,7 @@ export default function Messages() {
                         <SelectContent>
                           <SelectItem value="Markdown">Markdown</SelectItem>
                           <SelectItem value="HTML">HTML</SelectItem>
+                          <SelectItem value="MarkdownV2">Markdown V2</SelectItem>
                           <SelectItem value="None">纯文本</SelectItem>
                         </SelectContent>
                       </Select>

@@ -56,6 +56,45 @@ export default function Bots() {
     },
   });
 
+  const toggleBotStatusMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      const response = await apiRequest("PATCH", `/api/bots/${id}`, { isActive });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/bots"] });
+      toast({ title: "成功", description: "机器人状态更新成功" });
+    },
+    onError: () => {
+      toast({ 
+        title: "错误", 
+        description: "更新机器人状态失败",
+        variant: "destructive"
+      });
+    },
+  });
+
+  const validateBotMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await apiRequest("POST", `/api/bots/${id}/validate`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/bots"] });
+      toast({ 
+        title: "验证成功", 
+        description: `机器人 @${data.username} 连接正常` 
+      });
+    },
+    onError: (error: any) => {
+      toast({ 
+        title: "验证失败", 
+        description: error.message || "无法连接到机器人",
+        variant: "destructive"
+      });
+    },
+  });
+
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
@@ -199,10 +238,24 @@ export default function Bots() {
                     </div>
                   </div>
                   <div className="flex items-center space-x-3">
-                    <Badge variant={bot.isActive ? "default" : "secondary"}>
+                    <Badge 
+                      variant={bot.isActive ? "default" : "secondary"}
+                      className="cursor-pointer"
+                      onClick={() => toggleBotStatusMutation.mutate({ 
+                        id: bot.id, 
+                        isActive: !bot.isActive 
+                      })}
+                    >
                       {bot.isActive ? "在线" : "离线"}
                     </Badge>
-                    <Button variant="ghost" size="sm" data-testid={`button-settings-${bot.id}`}>
+                    <Button 
+                      variant="ghost" 
+                      size="sm" 
+                      onClick={() => validateBotMutation.mutate(bot.id)}
+                      disabled={validateBotMutation.isPending}
+                      data-testid={`button-validate-${bot.id}`}
+                      title="验证机器人连接"
+                    >
                       <Settings className="w-4 h-4" />
                     </Button>
                     <Button 
