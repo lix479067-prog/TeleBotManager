@@ -458,14 +458,77 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Telegram webhook management
-  app.post("/api/bots/:id/webhook", async (req, res) => {
+  // Quick webhook setup for a bot
+  app.post("/api/bots/:id/setup-webhook", async (req, res) => {
     try {
       const { id } = req.params;
-      const { url, secretToken } = req.body;
       
       const bot = await storage.getBot(id);
       if (!bot) {
         return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // Auto-generate webhook URL using our endpoint
+      const webhookUrl = `${req.protocol}://${req.get('host')}/api/telegram/webhook/${id}`;
+      const secretToken = Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
+
+      // Set webhook with Telegram
+      const telegramUrl = `https://api.telegram.org/bot${bot.token}/setWebhook`;
+      const response = await fetch(telegramUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          secret_token: secretToken
+        })
+      });
+
+      const result = await response.json();
+      if (!result.ok) {
+        return res.status(400).json({ error: result.description });
+      }
+
+      // Save webhook configuration to our database
+      await storage.createWebhook({
+        botId: id,
+        url: webhookUrl,
+        secretToken,
+        isActive: true
+      });
+
+      await storage.createLog({
+        botId: id,
+        level: "INFO",
+        message: `Quick webhook setup completed: ${webhookUrl}`
+      });
+
+      res.json({ 
+        success: true, 
+        description: result.description, 
+        webhookUrl,
+        message: "Webhook设置成功！现在你的键盘和消息配置将在Telegram中正常工作。" 
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        error: "Failed to setup webhook", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
+  app.post("/api/bots/:id/webhook", async (req, res) => {
+    try {
+      const { id } = req.params;
+      let { url, secretToken } = req.body;
+      
+      const bot = await storage.getBot(id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // If no URL provided, use our webhook endpoint
+      if (!url) {
+        url = `${req.protocol}://${req.get('host')}/api/telegram/webhook/${id}`;
       }
 
       // Set webhook with Telegram
@@ -484,7 +547,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: result.description });
       }
 
-      res.json({ success: true, description: result.description });
+      // Save webhook configuration
+      await storage.createWebhook({
+        botId: id,
+        url,
+        secretToken,
+        isActive: true
+      });
+
+      await storage.createLog({
+        botId: id,
+        level: "INFO",
+        message: `Webhook set to: ${url}`
+      });
+
+      res.json({ success: true, description: result.description, webhookUrl: url });
     } catch (error) {
       res.status(500).json({ 
         error: "Failed to set webhook", 
@@ -521,6 +598,245 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Telegram webhook handler
+  app.post("/api/telegram/webhook/:botId", async (req, res) => {
+    try {
+      const { botId } = req.params;
+      const update = req.body;
+      
+      const bot = await storage.getBot(botId);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // Log incoming webhook
+      await storage.createLog({
+        botId,
+        level: "INFO",
+        message: `Webhook received: ${update.update_id}`,
+        details: JSON.stringify(update)
+      });
+
+      // Handle different types of updates
+      if (update.message) {
+        await handleMessage(bot, update.message);
+      } else if (update.callback_query) {
+        await handleCallbackQuery(bot, update.callback_query);
+      }
+
+      res.status(200).json({ ok: true });
+    } catch (error) {
+      console.error("Webhook error:", error);
+      res.status(500).json({ error: "Webhook processing failed" });
+    }
+  });
+
+  // Send message with keyboard
+  app.post("/api/bots/:id/send-message", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { chatId, text, keyboardId, parseMode } = req.body;
+      
+      const bot = await storage.getBot(id);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      let replyMarkup = undefined;
+      if (keyboardId) {
+        const keyboard = await storage.getKeyboard(keyboardId);
+        if (keyboard) {
+          replyMarkup = { inline_keyboard: keyboard.buttons };
+        }
+      }
+
+      const telegramUrl = `https://api.telegram.org/bot${bot.token}/sendMessage`;
+      const response = await fetch(telegramUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          parse_mode: parseMode || "Markdown",
+          reply_markup: replyMarkup
+        })
+      });
+
+      const result = await response.json();
+      if (!result.ok) {
+        throw new Error(result.description);
+      }
+
+      await storage.createLog({
+        botId: id,
+        level: "INFO",
+        message: `Message sent to chat ${chatId}`,
+        details: text
+      });
+
+      res.json(result);
+    } catch (error) {
+      await storage.createLog({
+        botId: req.params.id,
+        level: "ERROR",
+        message: `Failed to send message: ${error instanceof Error ? error.message : 'Unknown error'}`
+      });
+      res.status(500).json({ 
+        error: "Failed to send message", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
   const httpServer = createServer(app);
+  
+  // Message handling functions
+  async function handleMessage(bot: any, message: any) {
+    try {
+      const text = message.text || "";
+      const chatId = message.chat.id;
+      
+      // Find matching message configuration
+      const messages = await storage.getMessages(bot.id);
+      
+      for (const msgConfig of messages) {
+        let matches = false;
+        
+        switch (msgConfig.triggerType) {
+          case "command":
+            matches = text.startsWith(msgConfig.command);
+            break;
+          case "keyword":
+            matches = text.toLowerCase().includes(msgConfig.command.toLowerCase());
+            break;
+          case "regex":
+            try {
+              const regex = new RegExp(msgConfig.command, "i");
+              matches = regex.test(text);
+            } catch (e) {
+              console.error("Invalid regex:", msgConfig.command);
+            }
+            break;
+          case "photo":
+            matches = !!message.photo;
+            break;
+          case "document":
+            matches = !!message.document;
+            break;
+          case "voice":
+            matches = !!message.voice;
+            break;
+          case "sticker":
+            matches = !!message.sticker;
+            break;
+        }
+        
+        if (matches) {
+          // Send response with keyboard if configured
+          let replyMarkup = undefined;
+          if (msgConfig.keyboardId) {
+            const keyboard = await storage.getKeyboard(msgConfig.keyboardId);
+            if (keyboard) {
+              replyMarkup = { inline_keyboard: keyboard.buttons };
+            }
+          }
+          
+          const telegramUrl = `https://api.telegram.org/bot${bot.token}/sendMessage`;
+          await fetch(telegramUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text: msgConfig.responseText,
+              parse_mode: msgConfig.parseMode || "Markdown",
+              reply_markup: replyMarkup
+            })
+          });
+          
+          // Update bot message count
+          await storage.updateBot(bot.id, {
+            messageCount: (bot.messageCount || 0) + 1,
+            lastActivity: new Date()
+          });
+          
+          await storage.createLog({
+            botId: bot.id,
+            level: "INFO",
+            message: `Auto-reply sent for trigger: ${msgConfig.command}`,
+            details: `Response: ${msgConfig.responseText.substring(0, 100)}...`
+          });
+          
+          break; // Only send first matching response
+        }
+      }
+    } catch (error) {
+      await storage.createLog({
+        botId: bot.id,
+        level: "ERROR",
+        message: `Message handling error: ${error instanceof Error ? error.message : 'Unknown error'}`
+      });
+    }
+  }
+  
+  async function handleCallbackQuery(bot: any, callbackQuery: any) {
+    try {
+      const chatId = callbackQuery.message.chat.id;
+      const messageId = callbackQuery.message.message_id;
+      const data = callbackQuery.callback_data;
+      
+      // Look for callback_query trigger messages
+      const messages = await storage.getMessages(bot.id);
+      const callbackMessage = messages.find(msg => 
+        msg.triggerType === "callback_query" && msg.command === data
+      );
+      
+      if (callbackMessage) {
+        // Send response
+        let replyMarkup = undefined;
+        if (callbackMessage.keyboardId) {
+          const keyboard = await storage.getKeyboard(callbackMessage.keyboardId);
+          if (keyboard) {
+            replyMarkup = { inline_keyboard: keyboard.buttons };
+          }
+        }
+        
+        const telegramUrl = `https://api.telegram.org/bot${bot.token}/sendMessage`;
+        await fetch(telegramUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: callbackMessage.responseText,
+            parse_mode: callbackMessage.parseMode || "Markdown",
+            reply_markup: replyMarkup
+          })
+        });
+      }
+      
+      // Answer callback query to remove loading state
+      const answerUrl = `https://api.telegram.org/bot${bot.token}/answerCallbackQuery`;
+      await fetch(answerUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callback_query_id: callbackQuery.id,
+          text: "处理成功"
+        })
+      });
+      
+      await storage.createLog({
+        botId: bot.id,
+        level: "INFO",
+        message: `Callback query handled: ${data}`,
+        details: `Chat: ${chatId}, Message: ${messageId}`
+      });
+    } catch (error) {
+      await storage.createLog({
+        botId: bot.id,
+        level: "ERROR",
+        message: `Callback query error: ${error instanceof Error ? error.message : 'Unknown error'}`
+      });
+    }
+  }
   return httpServer;
 }

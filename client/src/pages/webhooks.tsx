@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { Save, TestTube, Eye, Link } from "lucide-react";
+import { Save, TestTube, Eye, Link, Zap, Plus } from "lucide-react";
 import type { Bot, Webhook, InsertWebhook } from "@shared/schema";
 
 const webhookEvents = [
@@ -21,6 +21,8 @@ const webhookEvents = [
 
 export default function Webhooks() {
   const [selectedBotId, setSelectedBotId] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [showQuickSetup, setShowQuickSetup] = useState(false);
   const [formData, setFormData] = useState({
     url: "",
     secretToken: "",
@@ -55,6 +57,28 @@ export default function Webhooks() {
       toast({ 
         title: "错误", 
         description: error.message || "保存 Webhook 配置失败",
+        variant: "destructive"
+      });
+    },
+  });
+
+  const quickSetupMutation = useMutation({
+    mutationFn: async (botId: string) => {
+      const response = await apiRequest("POST", `/api/bots/${botId}/setup-webhook`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/webhooks"] });
+      toast({ 
+        title: "成功！", 
+        description: data.message || "Webhook设置成功，你的键盘现在可以在Telegram中正常工作了！" 
+      });
+      setShowQuickSetup(false);
+    },
+    onError: (error: any) => {
+      toast({ 
+        title: "设置失败", 
+        description: error.message || "快速设置Webhook失败",
         variant: "destructive"
       });
     },
@@ -160,13 +184,90 @@ export default function Webhooks() {
 
   return (
     <div className="p-6 space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold text-foreground">Webhook 配置</h2>
-        <p className="text-muted-foreground">配置机器人的 Webhook 接收和发送</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-semibold text-foreground">Webhook 配置</h2>
+          <p className="text-muted-foreground">配置机器人的 Webhook 接收端点，让键盘和消息在 Telegram 中正常工作</p>
+        </div>
+        <div className="flex space-x-2">
+          <Button 
+            variant="outline"
+            onClick={() => setShowQuickSetup(!showQuickSetup)}
+            data-testid="button-quick-setup"
+          >
+            <Zap className="w-4 h-4 mr-2" />
+            一键设置
+          </Button>
+          <Button 
+            onClick={() => setShowForm(!showForm)}
+            data-testid="button-add-webhook"
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            手动配置
+          </Button>
+        </div>
       </div>
 
-      {/* Webhook Settings */}
-      <Card>
+      {/* Quick Setup Card */}
+      {showQuickSetup && (
+        <Card className="border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950">
+          <CardHeader>
+            <CardTitle className="flex items-center text-green-700 dark:text-green-300">
+              <Zap className="w-5 h-5 mr-2" />
+              快速设置 Webhook
+            </CardTitle>
+            <p className="text-green-600 dark:text-green-400 text-sm">
+              一键连接你的机器人，让刚创建的键盘和消息配置立即在 Telegram 中生效！
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="quick-bot-select">选择要连接的机器人</Label>
+                <Select value={selectedBotId} onValueChange={setSelectedBotId}>
+                  <SelectTrigger data-testid="select-quick-setup-bot">
+                    <SelectValue placeholder="选择机器人" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bots.filter(bot => bot.isActive).map((bot) => (
+                      <SelectItem key={bot.id} value={bot.id}>
+                        {bot.name} {bot.token ? "✅" : "⚠️"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex space-x-3">
+                <Button 
+                  onClick={() => selectedBotId && quickSetupMutation.mutate(selectedBotId)}
+                  disabled={!selectedBotId || quickSetupMutation.isPending}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                  data-testid="button-quick-setup-webhook"
+                >
+                  {quickSetupMutation.isPending ? (
+                    <>设置中...</>
+                  ) : (
+                    <>
+                      <Zap className="w-4 h-4 mr-2" />
+                      立即连接！
+                    </>
+                  )}
+                </Button>
+                <Button 
+                  variant="outline"
+                  onClick={() => setShowQuickSetup(false)}
+                >
+                  取消
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Manual Webhook Settings */}
+      {showForm && (
+        <Card>
         <CardHeader>
           <CardTitle>Webhook 设置</CardTitle>
         </CardHeader>
@@ -301,7 +402,8 @@ export default function Webhooks() {
             </div>
           </form>
         </CardContent>
-      </Card>
+        </Card>
+      )}
 
       {/* Webhook Events */}
       <Card>

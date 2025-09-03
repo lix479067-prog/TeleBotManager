@@ -102,8 +102,8 @@ export default function Logs() {
   }
 
   const filteredLogs = logs.filter(log => {
-    const levelMatch = !filters.level || filters.level === "全部" || log.level === filters.level;
-    const botMatch = !filters.botId || log.botId === filters.botId;
+    const levelMatch = !filters.level || filters.level === "all" || log.level === filters.level;
+    const botMatch = !filters.botId || filters.botId === "all" || log.botId === filters.botId;
     return levelMatch && botMatch;
   });
 
@@ -136,7 +136,7 @@ export default function Logs() {
                     <SelectValue placeholder="全部" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">全部</SelectItem>
+                    <SelectItem value="all">全部</SelectItem>
                     <SelectItem value="INFO">信息</SelectItem>
                     <SelectItem value="WARN">警告</SelectItem>
                     <SelectItem value="ERROR">错误</SelectItem>
@@ -154,7 +154,7 @@ export default function Logs() {
                     <SelectValue placeholder="全部机器人" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">全部机器人</SelectItem>
+                    <SelectItem value="all">全部机器人</SelectItem>
                     {bots.map((bot) => (
                       <SelectItem key={bot.id} value={bot.id}>
                         {bot.name}
