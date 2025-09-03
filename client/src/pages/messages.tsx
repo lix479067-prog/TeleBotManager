@@ -123,7 +123,7 @@ export default function Messages() {
       responseText: formData.responseText,
       parseMode: formData.parseMode,
       botId: formData.botId,
-      keyboardId: formData.keyboardId || undefined
+      keyboardId: (formData.keyboardId && formData.keyboardId !== "none") ? formData.keyboardId : undefined
     };
 
     if (editingMessage) {
@@ -324,7 +324,7 @@ export default function Messages() {
                           <SelectValue placeholder="选择键盘" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="">无</SelectItem>
+                          <SelectItem value="none">无</SelectItem>
                           {keyboards
                             .filter(k => k.botId === formData.botId)
                             .map((keyboard) => (

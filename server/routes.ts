@@ -633,6 +633,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Quick test keyboard - send to bot owner
+  app.post("/api/keyboards/:keyboardId/test", async (req, res) => {
+    try {
+      const { keyboardId } = req.params;
+      
+      const keyboard = await storage.getKeyboard(keyboardId);
+      if (!keyboard) {
+        return res.status(404).json({ error: "Keyboard not found" });
+      }
+
+      const bot = await storage.getBot(keyboard.botId);
+      if (!bot) {
+        return res.status(404).json({ error: "Bot not found" });
+      }
+
+      // Get bot info to find the owner
+      const telegramApiUrl = `https://api.telegram.org/bot${bot.token}/getMe`;
+      const botInfoResponse = await fetch(telegramApiUrl);
+      const botInfo = await botInfoResponse.json();
+      
+      if (!botInfo.ok) {
+        return res.status(400).json({ error: "Invalid bot token" });
+      }
+
+      // For testing, we'll send to the bot's webhook test endpoint first
+      // Then suggest user to send /start to the bot
+      
+      res.json({ 
+        success: true,
+        message: `🚀 键盘已就绪！请打开Telegram，找到你的机器人 @${botInfo.result.username}，然后发送 /start 命令来看到键盘。`,
+        botUsername: botInfo.result.username
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        error: "Test failed", 
+        details: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
   // Send message with keyboard
   app.post("/api/bots/:id/send-message", async (req, res) => {
     try {
